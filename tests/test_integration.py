@@ -8,6 +8,7 @@ from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
+from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_fire_time_changed,
@@ -60,8 +61,12 @@ async def test_zone_modes_follow_central_unit(hass, setup, controller):
     assert state.attributes["hvac_action"] == HVACAction.IDLE  # central unit is off
 
     # A mode the zone can't have is rejected rather than silently opening the zone.
+    writes_before = controller.writes()
     with pytest.raises(ServiceValidationError):
         await _call(hass, CLIMATE, "set_hvac_mode", KITCHEN, hvac_mode=HVACMode.HEAT)
+    with pytest.raises(ServiceValidationError):
+        await _call(hass, CLIMATE, "set_temperature", KITCHEN, temperature=22, hvac_mode=HVACMode.HEAT)
+    assert controller.writes() == writes_before
 
     # Switch the central unit to heat: the zone now offers off/heat and shows heating.
     await _call(hass, CLIMATE, "set_hvac_mode", SYSTEM, hvac_mode=HVACMode.HEAT)
@@ -92,8 +97,11 @@ async def test_central_turn_on_off_and_fan(hass, setup, controller):
 
 async def test_setpoint_limits_and_whole_degrees(hass, setup, controller):
     attrs = hass.states.get(SYSTEM).attributes
+    assert (attrs["current_temperature"], attrs["temperature"]) == (29.8, 23)
+    zone_attrs = hass.states.get(KITCHEN).attributes
+    assert (zone_attrs["current_temperature"], zone_attrs["temperature"]) == (28.7, 23)
     assert (attrs["min_temp"], attrs["max_temp"], attrs["target_temp_step"]) == (16, 32, 1)
-    await _call(hass, CLIMATE, "set_temperature", SYSTEM, temperature=24)
+    await _call(hass, CLIMATE, "set_temperature", SYSTEM, temperature=23.8)
     assert controller.system["centralDesiredTemp"] == "24.0"
     with pytest.raises(ServiceValidationError):
         await _call(hass, CLIMATE, "set_temperature", SYSTEM, temperature=35)
@@ -104,6 +112,29 @@ async def test_setpoint_limits_and_whole_degrees(hass, setup, controller):
         "setZoneData", {"zone": "1", "desiredTemp": "22.0", "zoneSetting": "0"}
     )
     assert controller.zones[1]["setting"] == "0"
+
+
+async def test_climate_fahrenheit(hass, controller, entry, caplog):
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    for entity_id, current_temp in ((SYSTEM, 85.6), (KITCHEN, 83.7)):
+        attrs = hass.states.get(entity_id).attributes
+        assert attrs["current_temperature"] == pytest.approx(current_temp, abs=0.05)
+        assert attrs["temperature"] == pytest.approx(73.4, abs=0.05)
+    assert hass.states.get(MASTER).attributes["current_temperature"] is None
+    assert not any(
+        record.name == "custom_components.myair3.climate"
+        and "provides the deprecated" in record.getMessage()
+        for record in caplog.records
+    )
+
+    await _call(hass, CLIMATE, "set_temperature", SYSTEM, temperature=75.2)
+    assert controller.system["centralDesiredTemp"] == "24.0"
+    await _call(hass, CLIMATE, "set_temperature", KITCHEN, temperature=71.6)
+    assert controller.zones[1]["desiredTemp"] == "22.0"
 
 
 async def test_damper_limits(hass, setup, controller):

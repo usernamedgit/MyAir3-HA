@@ -12,7 +12,7 @@ from homeassistant.components.climate import (
 )
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.exceptions import ServiceValidationError
 
 from .const import (
     FAN_SPEED_HIGH,
@@ -23,7 +23,13 @@ from .const import (
     MODE_HEAT,
 )
 from .coordinator import MyAir3ConfigEntry, MyAir3Coordinator
-from .entity import MyAir3Entity, MyAir3ZoneEntity, handle_errors, setup_zone_entities
+from .entity import (
+    AddConfigEntryEntitiesCallback,
+    MyAir3Entity,
+    MyAir3ZoneEntity,
+    handle_errors,
+    setup_zone_entities,
+)
 
 MODE_TO_HVAC = {MODE_COOL: HVACMode.COOL, MODE_HEAT: HVACMode.HEAT, MODE_FAN: HVACMode.FAN_ONLY}
 HVAC_TO_MODE = {hvac: mode for mode, hvac in MODE_TO_HVAC.items()}
@@ -37,6 +43,7 @@ FAN_TO_SPEED = {fan: speed for speed, fan in SPEED_TO_FAN.items()}
 
 DEFAULT_MIN_TEMP = 16.0
 DEFAULT_MAX_TEMP = 32.0
+SUPPORTS_NATIVE_TEMPERATURE = hasattr(ClimateEntity, "native_temperature_unit")
 
 
 async def async_setup_entry(
@@ -56,7 +63,10 @@ async def async_setup_entry(
 class _MyAir3ClimateBase(ClimateEntity):
     """Shared temperature settings; the controller works in whole degrees."""
 
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+    # Newer Core releases warn when the legacy names are defined on the class.
+    if not SUPPORTS_NATIVE_TEMPERATURE:
+        _attr_temperature_unit = _attr_native_temperature_unit
     _attr_target_temperature_step = 1.0
     _attr_precision = 0.1
 
@@ -97,12 +107,16 @@ class MyAir3SystemClimate(MyAir3Entity, _MyAir3ClimateBase):
         return self.system["state"] == "ON"
 
     @property
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         return self.system["actual_temp"]
 
     @property
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         return self.system["desired_temp"]
+
+    if not SUPPORTS_NATIVE_TEMPERATURE:
+        current_temperature = native_current_temperature
+        target_temperature = native_target_temperature
 
     @property
     def hvac_mode(self) -> HVACMode | None:
@@ -195,18 +209,27 @@ class MyAir3ZoneClimate(MyAir3ZoneEntity, _MyAir3ClimateBase):
         return HVAC_TO_ACTION.get(self.central_hvac_mode)
 
     @property
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         return self.zone["actual_temp"]
 
     @property
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         return self.zone["desired_temp"]
+
+    if not SUPPORTS_NATIVE_TEMPERATURE:
+        current_temperature = native_current_temperature
+        target_temperature = native_target_temperature
+
+    def _setting_for_mode(self, hvac_mode: HVACMode) -> str:
+        if hvac_mode not in self.hvac_modes:
+            raise ServiceValidationError(f"HVAC mode {hvac_mode} is unavailable for this zone")
+        return "0" if hvac_mode == HVACMode.OFF else "1"
 
     @handle_errors
     async def async_set_temperature(self, **kwargs: Any) -> None:
         setting = self.zone["setting"]
         if (hvac_mode := kwargs.get(ATTR_HVAC_MODE)) is not None:
-            setting = "0" if hvac_mode == HVACMode.OFF else "1"
+            setting = self._setting_for_mode(hvac_mode)
         params = {}
         if (temperature := kwargs.get(ATTR_TEMPERATURE)) is not None:
             params["desiredTemp"] = self._clamp(temperature)
@@ -218,7 +241,7 @@ class MyAir3ZoneClimate(MyAir3ZoneEntity, _MyAir3ClimateBase):
     @handle_errors
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         await self.client.set_zone_data(
-            self.zone_id, zoneSetting="0" if hvac_mode == HVACMode.OFF else "1"
+            self.zone_id, zoneSetting=self._setting_for_mode(hvac_mode)
         )
 
     @handle_errors
