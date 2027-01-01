@@ -4,10 +4,14 @@ from homeassistant.components.binary_sensor import (
 )
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import MyAir3ConfigEntry, MyAir3Coordinator
-from .entity import MyAir3Entity, MyAir3ZoneEntity, setup_zone_entities
+from .entity import (
+    AddConfigEntryEntitiesCallback,
+    MyAir3Entity,
+    MyAir3ZoneEntity,
+    setup_zone_entities,
+)
 
 
 async def async_setup_entry(

@@ -2,10 +2,14 @@ from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import MyAir3ConfigEntry, MyAir3Coordinator
-from .entity import MyAir3ZoneEntity, handle_errors, setup_zone_entities
+from .entity import (
+    AddConfigEntryEntitiesCallback,
+    MyAir3ZoneEntity,
+    handle_errors,
+    setup_zone_entities,
+)
 
 
 async def async_setup_entry(
